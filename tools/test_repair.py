@@ -182,6 +182,28 @@ class RepairTests(unittest.TestCase):
             found, _ = repair.discover(repair.renderer_sources(path))
             self.assertEqual(len(found), 5)
 
+    def test_split_webview_archive(self):
+        body = FIXTURE.encode()
+        header = json.dumps({'files': {'webview': {'files': {'main.js': {'size': len(body), 'offset': '0'}}}}}).encode()
+        empty = json.dumps({'files': {}}).encode()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'app.asar'
+            path.write_bytes(struct.pack('<4I', 4, len(empty)+8, len(empty)+4, len(empty))+empty)
+            webview = path.with_name('webview.asar')
+            webview.write_bytes(struct.pack('<4I', 4, len(header)+8, len(header)+4, len(header))+header+body)
+            found, _ = repair.discover(repair.renderer_sources(path))
+            self.assertEqual(len(found), 5)
+
+    def test_embedded_webview_does_not_scan_stale_sibling(self):
+        body = FIXTURE.encode()
+        header = json.dumps({'files': {'webview': {'files': {'main.js': {'size': len(body), 'offset': '0'}}}}}).encode()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'app.asar'
+            path.write_bytes(struct.pack('<4I', 4, len(header)+8, len(header)+4, len(header))+header+body)
+            path.with_name('webview.asar').write_bytes(b'invalid unused archive')
+            found, _ = repair.discover(repair.renderer_sources(path))
+            self.assertEqual(len(found), 5)
+
 
 if __name__ == '__main__':
     unittest.main()

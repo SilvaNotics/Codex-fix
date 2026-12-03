@@ -21,7 +21,9 @@ ROLES = ('computer_use', 'browser_use_external', 'browser_use', 'layout', 'i18n'
 
 
 def renderer_sources(path):
-    with Path(path).open('rb') as stream:
+    path = Path(path)
+    found_renderer = False
+    with path.open('rb') as stream:
         prefix = stream.read(16)
         if len(prefix) != 16:
             raise ValueError('Invalid ASAR header')
@@ -37,11 +39,18 @@ def renderer_sources(path):
                 elif name.startswith('/webview/') and name.endswith('.js') and not item.get('unpacked'):
                     yield name, item
         for name, item in walk(header):
+            found_renderer = True
             stream.seek(8 + size + int(item['offset']))
             body = stream.read(item['size'])
             if len(body) != item['size']:
                 raise ValueError('Truncated ASAR entry')
             yield name, body.decode('utf-8')
+    # New Windows packages ship the renderer in a separate sibling archive.
+    # Prefer embedded sources when present so older packages keep their scope.
+    if not found_renderer and path.name == 'app.asar':
+        webview = path.with_name('webview.asar')
+        if webview.is_file():
+            yield from renderer_sources(webview)
 
 
 def anchored_matches(pattern, text, anchor, before, after):
