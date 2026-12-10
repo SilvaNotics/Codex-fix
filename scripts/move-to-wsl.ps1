@@ -1,8 +1,6 @@
 # Keep this entrypoint ASCII for Windows PowerShell 5.1.
 $ErrorActionPreference = 'Stop'
 $candidates = @()
-$installs = Join-Path $env:LOCALAPPDATA 'hermes\installs'
-$candidates += @(Get-ChildItem "$installs\*\environments\*\venv\Scripts\python.exe" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | ForEach-Object FullName)
 $uvHome = Join-Path $env:APPDATA 'uv\python'
 $candidates += @(Get-ChildItem "$uvHome\cpython-*\python.exe" -ErrorAction SilentlyContinue | ForEach-Object FullName)
 foreach ($name in @('python.exe', 'python3.exe', 'py.exe')) {

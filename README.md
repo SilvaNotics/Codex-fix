@@ -18,7 +18,7 @@ Codex-fix 是官方 Windows 桌面版 Codex 的辅助启动器。它在启动时
 
 ### Python 环境
 
-VBS 优先查找 Hermes 虚拟环境，其次查找 PATH 中的 `pythonw.exe` / `python.exe`。可以使用独立 Python。用实际解释器路径安装依赖和检查环境，避开 WindowsApps 的商店占位程序。
+VBS 和 PowerShell 入口优先查找 uv 安装在 `%APPDATA%\uv\python` 下的 Python，其次查找 PATH 中的 `pythonw.exe` / `python.exe`。也可以使用独立 Python。用实际解释器路径安装依赖和检查环境，避开 WindowsApps 的商店占位程序。
 
 ```powershell
 & 'C:\实际路径\python.exe' -m pip install websockets
@@ -236,7 +236,7 @@ Codex-fix/
 ```text
 CLICKME.cmd（检查 VBS 编码）
   -> scripts/start-codex.vbs
-  -> 查找 pythonw.exe / python.exe
+  -> 查找 uv 管理的 Python，再查找 PATH 中的 pythonw.exe / python.exe
   -> codex_zh_launch.py
      -> 定位当前 MSIX 安装包，只读扫描 ASAR
      -> 按功能生成策略，按需补配置

@@ -8,10 +8,8 @@ if (!$scanOnly -and !$helpOnly) {
 }
 $pythonCheck = if ($scanOnly -or $helpOnly) { 'import tomllib' } else { 'import tomllib,websockets' }
 $candidates = @()
-$installs = Join-Path $env:LOCALAPPDATA 'hermes\installs'
-if (Test-Path $installs) {
-    $candidates += @(Get-ChildItem "$installs\*\environments\*\venv\Scripts\python.exe" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | ForEach-Object FullName)
-}
+$uvHome = Join-Path $env:APPDATA 'uv\python'
+$candidates += @(Get-ChildItem "$uvHome\cpython-*\python.exe" -ErrorAction SilentlyContinue | ForEach-Object FullName)
 foreach ($name in @('python.exe', 'python3.exe')) {
     $candidates += @(Get-Command $name -CommandType Application -All -ErrorAction SilentlyContinue | ForEach-Object Source)
 }
@@ -23,7 +21,7 @@ foreach ($candidate in ($candidates | Select-Object -Unique)) {
 }
 if (!$python) {
     $requirement = if ($scanOnly -or $helpOnly) { 'Python 3.11+' } else { 'Python 3.11+ with websockets' }
-    Write-Host "$requirement was not found. Check Hermes or your Python environment." -ForegroundColor Red
+    Write-Host "$requirement was not found. Check your uv Python installation or PATH." -ForegroundColor Red
     exit 1
 }
 Write-Host "Python: $python"
