@@ -1,5 +1,6 @@
 # Keep this entrypoint ASCII for Windows PowerShell 5.1.
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'python-candidate.ps1')
 $candidates = @()
 $uvHome = Join-Path $env:APPDATA 'uv\python'
 $candidates += @(Get-ChildItem "$uvHome\cpython-*\python.exe" -ErrorAction SilentlyContinue | ForEach-Object FullName)
@@ -9,8 +10,7 @@ foreach ($name in @('python.exe', 'python3.exe', 'py.exe')) {
 $env:PYTHONUTF8 = '1'
 foreach ($python in ($candidates | Select-Object -Unique)) {
     if ($python -like '*\Microsoft\WindowsApps\*') { continue }
-    & $python -c 'import tomllib' 2>$null
-    if ($LASTEXITCODE -eq 0) {
+    if (Test-PythonCandidate -Executable $python -Code 'import tomllib') {
         & $python (Join-Path $PSScriptRoot 'move_to_wsl.py') @args
         exit $LASTEXITCODE
     }

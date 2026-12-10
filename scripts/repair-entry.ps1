@@ -1,5 +1,6 @@
 # ASCII-only for Windows PowerShell 5.1 encoding compatibility.
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'python-candidate.ps1')
 $scanOnly = $args -ccontains '--scan-only'
 $helpOnly = ($args -ccontains '--help') -or ($args -ccontains '-h')
 if (!$scanOnly -and !$helpOnly) {
@@ -16,8 +17,7 @@ foreach ($name in @('python.exe', 'python3.exe')) {
 $python = $null
 foreach ($candidate in ($candidates | Select-Object -Unique)) {
     if ($candidate -like '*\Microsoft\WindowsApps\*') { continue }
-    & $candidate -c $pythonCheck 2>$null
-    if ($LASTEXITCODE -eq 0) { $python = $candidate; break }
+    if (Test-PythonCandidate -Executable $candidate -Code $pythonCheck) { $python = $candidate; break }
 }
 if (!$python) {
     $requirement = if ($scanOnly -or $helpOnly) { 'Python 3.11+' } else { 'Python 3.11+ with websockets' }
