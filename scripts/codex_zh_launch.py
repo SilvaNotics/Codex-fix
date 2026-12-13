@@ -11,6 +11,7 @@
 App 路径自动发现；更新后先检查补丁目标，再核验开关与真实导航，失败会报告而非静默成功。
 """
 import asyncio, glob, json, os, re, subprocess, time, traceback, urllib.request
+from inspect import signature
 import websockets
 
 PORT = 0                      # 运行时决定：新启动用系统分配端口，已有实例用探测到的端口
@@ -312,9 +313,20 @@ def configure_features(asar):
 
 
 
+# Windows 系统代理可能连 127.0.0.1 也转发。仅本机 CDP 直连。
+_CDP_HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def connect_cdp(url, **options):
+    # Older websockets releases connect directly and do not accept proxy=.
+    if "proxy" in signature(websockets.connect).parameters:
+        options["proxy"] = None
+    return websockets.connect(url, **options)
+
+
 def cdp_alive(port, timeout=1.0):
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=timeout) as r:
+        with _CDP_HTTP.open(f"http://127.0.0.1:{port}/json/version", timeout=timeout) as r:
             json.load(r)
         return True
     except Exception:
@@ -397,7 +409,7 @@ def save_port(p):
 def page_ws(port=None):
     try:
         selected = PORT if port is None else port
-        with urllib.request.urlopen(f"http://127.0.0.1:{selected}/json/list", timeout=1) as response:
+        with _CDP_HTTP.open(f"http://127.0.0.1:{selected}/json/list", timeout=1) as response:
             targets = json.load(response)
     except Exception:
         return None
@@ -406,7 +418,8 @@ def page_ws(port=None):
     for target in targets:
         if (isinstance(target, dict) and target.get("type") == "page"
                 and str(target.get("url", "")).startswith("app://")
-                and isinstance(target.get("webSocketDebuggerUrl"), str)):
+                and isinstance(target.get("webSocketDebuggerUrl"), str)
+                and target["webSocketDebuggerUrl"].startswith(f"ws://127.0.0.1:{selected}/")):
             return target["webSocketDebuggerUrl"]
     return None
 
@@ -627,7 +640,7 @@ async def main(verify_only=False, repair_asar=None):
         PORT = existing
         target = await asyncio.to_thread(page_ws)
         if target:
-            async with websockets.connect(target, close_timeout=3) as probe:
+            async with connect_cdp(target, close_timeout=3) as probe:
                 version = await CdpSession(probe).evaluate("window.__zhPatchVersion || null")
             if version and version != PATCH_VERSION:
                 # Old prototype wrappers cannot safely be unpatched in-place.
@@ -666,7 +679,7 @@ async def main(verify_only=False, repair_asar=None):
             raise RuntimeError("120 秒内未找到真实调试端口；不再猜测未监听的固定端口")
     save_port(PORT)
     url = await wait_for_page()
-    async with websockets.connect(url, max_size=64 * 1024 * 1024, close_timeout=3) as ws:
+    async with connect_cdp(url, max_size=64 * 1024 * 1024, close_timeout=3) as ws:
         rpc = CdpSession(ws)
         await rpc.call("Page.enable")
         if not verify_only:

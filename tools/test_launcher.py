@@ -211,17 +211,45 @@ class VerificationTests(unittest.TestCase):
                 module.ensure_config({'computer_use'})
             self.assertIs(tomllib.loads(path.read_text(encoding='utf-8'))['plugins']['computer-use@openai-bundled']['enabled'], True)
 
-    def test_target_selection_rejects_other_pages_and_requires_debug_socket(self):
+    def test_local_cdp_discovery_ignores_proxy_and_selects_only_app_page_with_socket(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from threading import Thread
         from unittest.mock import patch
-        from io import BytesIO
         targets = [
             {'type': 'page', 'url': 'https://example.invalid', 'webSocketDebuggerUrl': 'wrong'},
             {'type': 'webview', 'url': 'app://-/index.html', 'webSocketDebuggerUrl': 'wrong'},
             {'type': 'page', 'url': 'app://-/index.html'},
-            {'type': 'page', 'url': 'app://-/index.html', 'webSocketDebuggerUrl': 'ws://127.0.0.1/actual'},
+            {"type": "page", "url": "app://-/index.html", "webSocketDebuggerUrl": "ws://example.invalid/other"},
         ]
-        with patch.object(module.urllib.request, 'urlopen', return_value=BytesIO(json.dumps(targets).encode())):
-            self.assertEqual(module.page_ws(1234), 'ws://127.0.0.1/actual')
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                responses = {"/json/version": {"Browser": "fixture"}, "/json/list": targets}
+                self.send_response(200 if self.path in responses else 404)
+                self.end_headers()
+                self.wfile.write(json.dumps(responses.get(self.path)).encode())
+
+            def log_message(self, *args):
+                pass
+
+        request = module.urllib.request
+        with HTTPServer(("127.0.0.1", 0), Handler) as server:
+            port = server.server_port
+            socket_url = f"ws://127.0.0.1:{port}/actual"
+            targets.append({"type": "page", "url": "app://-/index.html", "webSocketDebuggerUrl": socket_url})
+            # A proxy receives absolute URLs, which the fixture rejects with 404.
+            proxy = request.ProxyHandler({"http": f"http://127.0.0.1:{port}"})
+            worker = Thread(target=server.serve_forever, args=(0.02,))
+            worker.start()
+            try:
+                with patch.object(request, "_opener", request.build_opener(proxy)), \
+                     patch.object(request, "proxy_bypass", return_value=False):
+                    with self.subTest(endpoint="version"):
+                        self.assertTrue(module.cdp_alive(port))
+                    with self.subTest(endpoint="list"):
+                        self.assertEqual(module.page_ws(port), socket_url)
+            finally:
+                server.shutdown()
+                worker.join()
 
     def test_port_reader_rejects_out_of_range(self):
         with tempfile.TemporaryDirectory() as d:
@@ -233,6 +261,18 @@ class VerificationTests(unittest.TestCase):
             self.assertEqual(module.read_devtools_port(path), 45678)
 
 class RpcTests(unittest.IsolatedAsyncioTestCase):
+    async def test_local_websocket_ignores_unreachable_proxy(self):
+        from unittest.mock import patch
+
+        async def send_result(ws):
+            await ws.send("ready")
+
+        async with module.websockets.serve(send_result, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            with patch.dict(module.os.environ, {"ws_proxy": "http://127.0.0.1:0"}, clear=True):
+                async with module.connect_cdp(f"ws://127.0.0.1:{port}/devtools/page/test") as ws:
+                    self.assertEqual(await ws.recv(), "ready")
+
     async def test_rpc_skips_events_and_rejects_protocol_errors(self):
         class Socket:
             def __init__(self, replies): self.replies = iter(replies)
