@@ -67,14 +67,15 @@ function identityMatches(client) {
 function _getFullUserHash(user) { return user.customIDs.stableID; }
 function derived(scope, read) {
   const atom = {cache: 'cached', scope, resolve: () => read({get: a => a.resolve()})};
-  atom.createSubscriberAtom = () => atom.resolve();
+  if (!scenario.newAtoms) atom.createSubscriberAtom = () => atom.resolve();
   return atom;
 }
 const selector = derived({}, () => scenario.hasEvaluations ? {...published, unrelated: false} : {});
+const subscriptionAtom = derived({}, () => ({hasEvaluations: false}));
 export function __webpack_require__(id) {
   if (id === 'services-renamed') return services;
   if (id === 'identity-renamed') return {checkRenamed: identityMatches};
-  if (id === 'selector-renamed') return {renamedFeatures: selector};
+  if (id === 'selector-renamed') return scenario.newAtoms ? {B: selector, L: subscriptionAtom} : {renamedFeatures: selector};
   if (id === 'atoms-renamed') return {un: derived};
   throw Error('Unexpected module');
 }
@@ -93,6 +94,13 @@ __webpack_require__.m = {
     const compute = t => t.hasEvaluations ? t.defaultEnableFeatures : {};
   },
 };
+if (scenario.newAtoms) {
+  __webpack_require__.m['selector-renamed'] = () => {
+    var atoms=n("atoms-renamed");
+    let c=(0,atoms.vP)(scope.u,()=>void 0,{onMount:e=>services.appServices.statsigEvaluations.subscribe(e)}),p=(0,atoms.un)(scope.u,({get:e})=>{let t=e(c);if(t?.hasEvaluations!==void 0)return t.hasEvaluations?t.defaultEnableFeatures:{}});
+    n.d(exports,{},{B:p,L:c});
+  };
+}
 if (scenario.ambiguous) __webpack_require__.m['second-service'] =
   __webpack_require__.m['services-renamed'];
 if (scenario.bootstrapModule) __webpack_require__.m['bootstrap-renamed'] =
@@ -209,6 +217,13 @@ class GuardianRuntimeTests(unittest.TestCase):
         self.assertNotEqual(output['result']['status'], 'ready-local')
         self.assertNotIn('guardian_approval', output['features'])
         self.assertEqual(output['stats']['refreshes'], 0)
+
+    def test_new_cached_atoms_patch_only_the_derived_feature_export(self):
+        output = self.run_probe({'newAtoms': True, 'hasEvaluations': True}, refresh=False, local=True)
+        self.assertEqual(output['result']['status'], 'ready-local')
+        self.assertEqual(output['features'], {'unrelated': False, 'guardian_approval': True})
+        self.assertEqual(output['afterIdentityChange'], {'unrelated': False})
+        self.assertEqual(output['readonly']['status'], 'ready-local')
 
     def test_verified_local_override_can_pass_without_official_publication(self):
         module = test_policy.PolicyTests().configure(

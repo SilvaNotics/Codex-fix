@@ -74,10 +74,11 @@ class RepairTests(unittest.TestCase):
             self.assertCountEqual(report['defaulted_features'], set(repair.ROLES) - {'ssh'})
             self.assertNotIn('previous', report)
             lines = output.getvalue().splitlines()
-            self.assertIn('扫描清单（1/13 项命中）', lines)
-            self.assertIn('启动核验清单（1/13 项通过）', lines)
-            scan = [line for line in lines[1:14]]
-            verified = lines[lines.index('启动核验清单（1/13 项通过）') + 1:][:13]
+            count = len(repair.ROLES)
+            self.assertIn(f'扫描清单（1/{count} 项命中）', lines)
+            self.assertIn(f'启动核验清单（1/{count} 项通过）', lines)
+            scan = lines[1:1 + count]
+            verified = lines[lines.index(f'启动核验清单（1/{count} 项通过）') + 1:][:count]
             for phase in (scan, verified):
                 self.assertEqual([line.strip().split('：')[0] for line in phase], list(repair.ROLES))
 
@@ -120,6 +121,37 @@ class RepairTests(unittest.TestCase):
         self.assertEqual(repair.discover([('a.js', REMOTE_HOSTS), ('b.js', changed)])[0], {})
         wrong = REMOTE_HOSTS.replace('allowed(n?.config', 'unrelated(n?.config')
         self.assertEqual(repair.discover([('remote.js', wrong)])[0], {})
+
+    def test_inline_remote_status_binds_config_rollout_and_pending(self):
+        text = ('let other="799",s=(0,r.un)(l.u,({get:e})=>{let t=e(a.Dc),{data:n,isPending:r}=e(s.I2,t),'
+                'i=e(u.JW,"705");return!function(e,t){if(!0===e?.["features.remote_connections"])return!0;'
+                'let n=e?.features;return null==n||"object"!=typeof n||Array.isArray(n)?t:'
+                'Object.getOwnPropertyDescriptor(n,"remote_connections")?.value===!0||t}'
+                '(n?.config,i)?r?"loading":"disabled":"enabled"})')
+        self.assertEqual(repair.discover([('ssh.js', text)])[0], {'ssh': '705'})
+        for bad in ['n?.config', 'config,i', '?r?', '||t}', '"loading"', 'Object.getOwnPropertyDescriptor',
+                    'features.remote_connections']:
+            with self.subTest(bad=bad):
+                self.assertEqual(repair.discover([('ssh.js', text.replace(bad, 'wrong'))])[0], {})
+
+    def test_mini_visible_preference_and_on_demand_have_distinct_gates(self):
+        text = ('M={createMini:{id:"pets-create-mini"},collection:{id:"pets-collection"},'
+                'visibility:{id:"pets-visibility",options:[w.onDemand,w.alwaysVisible]}},'
+                'v=(0,n.un)(p.u,({get:e})=>e(x.JW,"706")||!(0,f.CN)(e,i.kWF.petVisible)),'
+                'A=(0,n.un)(p.u,({get:e})=>!e(x.RS)&&e(x.JW,"707"));'
+                'C=(0,n.un)(p.u,({get:e})=>{let t=(0,f.CN)(e,i.kWF.petVisible),l=t&&!e(f.P,"706"),'
+                's=l?M.pick:M.collection,o=s;if(l)return[o,M.size];let c=[o];a&&c.push(M.createMini);'
+                'let u=e(w);return null!=u&&c.push(u.entry),!e(x.RS)&&e(f.P,"707")&&c.push(M.visibility),t&&c.push(M.size),c})')
+        def scan(source):
+            return repair.discover([('mini.js', source)])[0]
+        self.assertEqual(scan(text), {'pets_layout': '706', 'pets_on_demand': '707'})
+        for bad in ['f.P,"706"', 'l?M.pick', 'M.createMini', 'i.kWF.petVisible']:
+            with self.subTest(bad=bad):
+                self.assertEqual(scan(text.replace(bad, 'wrong')), {})
+        for bad in ['f.P,"707"', 'M.visibility', 'w.alwaysVisible']:
+            with self.subTest(bad=bad):
+                self.assertEqual(scan(text.replace(bad, 'wrong')), {'pets_layout': '706'})
+        self.assertEqual(scan(text.replace('707', '706')), {})
 
     def test_semantic_detection(self):
         found, _ = repair.discover([('test.js', FIXTURE)])

@@ -17,7 +17,7 @@ import time
 ROOT = Path(__file__).resolve().parent
 ROLES = ('computer_use', 'browser_use_external', 'browser_use', 'layout', 'i18n',
          'ssh', 'appshots', 'appshots_windows', 'toys', 'dictation', 'dictation_global', 'pets_layout',
-         'guardian_approval')
+         'pets_on_demand', 'guardian_approval')
 
 
 def renderer_sources(path):
@@ -130,7 +130,19 @@ def discover(sources):
                rf'Array\.isArray\(\5\)\?\1:Object\.getOwnPropertyDescriptor\(\5,"remote_connections"\)\?\.value===!0\|\|\1')
         for match, offset in anchored_matches(ssh, text, 'features.remote_connections', 800, 1000):
             evidence['ssh'].append({'id': match.group(3), 'file': filename, 'offset': offset})
-        # SSH and WSL now share a selector that passes the rollout into a helper.
+        # Current builds inline the remote-connection rollout/config decision.
+        # Bind the exact gate read to both workspace override and fallback.
+        remote_inline = (
+            rf'\{{data:(?P<data>{ident}),isPending:(?P<pending>{ident})\}}={ident}\({ident}\.{ident},{ident}\),'
+            rf'(?P<read>{ident})={ident}\({ident}\.JW,"(?P<gate>\d+)"\);'
+            rf'return!function\((?P<cfg>{ident}),(?P<flag>{ident})\)\{{'
+            rf'if\(!0===(?P=cfg)\?\.\["features\.remote_connections"\]\)return!0;'
+            rf'let (?P<features>{ident})=(?P=cfg)\?\.features;return null==(?P=features)\|\|"object"!=typeof (?P=features)\|\|'
+            rf'Array\.isArray\((?P=features)\)\?(?P=flag):Object\.getOwnPropertyDescriptor\((?P=features),"remote_connections"\)'
+            rf'\?\.value===!0\|\|(?P=flag)\}}\((?P=data)\?\.config,(?P=read)\)\?(?P=pending)\?"loading":"disabled":"enabled"')
+        for match, offset in anchored_matches(remote_inline, text, 'features.remote_connections', 420, 340):
+            evidence['ssh'].append({'id': match['gate'], 'file': filename, 'offset': offset})
+        # Older SSH/WSL bundles share a selector that passes the rollout into a helper.
         remote_hosts = (
             rf'let (?P<ids>{ident}="\d+"(?:,{ident}="\d+")*),'
             rf'{ident}=\(0,{ident}\.{ident}\)\({ident}\.{ident},\(\{{get:(?P<get>{ident})\}}\)=>\{{'
@@ -171,6 +183,28 @@ def discover(sources):
             rf'let {ident}=\[(?P=entry)\.collection,(?P=entry)\.createMini\]')
         for match, offset in anchored_matches(mini, text, 'id:"pets-visibility"', 1500, 2200):
             evidence['pets_layout'].append({'id': match['gate'], 'file': filename, 'offset': offset})
+        mini_current = (
+            rf'(?P<entry>{ident})=\{{createMini:\{{[^;]{{0,1200}}?id:"pets-collection"[^;]{{0,850}}?id:"pets-visibility"'
+            rf'(?P<visibility>[^;]{{0,320}}?)\}},'
+            rf'{ident}=\(0,{ident}\.{ident}\)\({ident}\.{ident},\(\{{get:(?P<get>{ident})\}}\)=>'
+            rf'(?P=get)\({ident}\.{ident},"(?P<gate>\d+)"\)\|\|!\(0,{ident}\.{ident}\)\((?P=get),{ident}\.{ident}\.petVisible\)\),'
+            rf'(?P<between>.{{0,1500}}?)\(\{{get:(?P<read>{ident})\}}\)=>\{{let (?P<visible>{ident})='
+            rf'\(0,{ident}\.{ident}\)\((?P=read),{ident}\.{ident}\.petVisible\),'
+            rf'(?P<old>{ident})=(?P=visible)&&!(?P=read)\({ident}\.{ident},"(?P=gate)"\),'
+            rf'{ident}=(?P=old)\?(?P=entry)\.pick:(?P=entry)\.collection,[^;]{{0,420}};'
+            rf'if\((?P=old)\)return\[[^;]{{0,200}};let (?P<items>{ident})=\[[^\]]+\];'
+            rf'{ident}&&(?P=items)\.push\((?P=entry)\.createMini\);(?P<tail>[^}}]{{0,320}})\}}\)')
+        for match, offset in anchored_matches(mini_current, text, 'id:"pets-visibility"', 1600, 2500):
+            evidence['pets_layout'].append({'id': match['gate'], 'file': filename, 'offset': offset})
+            # The optional setting must agree across its dedicated guard and its consumer.
+            entry, items, read = (re.escape(match[key]) for key in ('entry', 'items', 'read'))
+            pref = re.search(rf'!{read}\(({ident}\.{ident})\)&&{read}\({ident}\.{ident},"(\d+)"\)'
+                             rf'&&{items}\.push\({entry}\.visibility\)', match['tail'])
+            if pref and re.search(r'options:\[\w+\.onDemand,\w+\.alwaysVisible\]', match['visibility']):
+                guard, gate = pref.groups()
+                if re.search(rf'\(\{{get:({ident})\}}\)=>!\1\({re.escape(guard)}\)&&\1\({ident}\.{ident},"{gate}"\)',
+                             match['between']):
+                    evidence['pets_on_demand'].append({'id': gate, 'file': filename, 'offset': offset})
         # Legacy dual-layout selector.
         # Resolve BOTH selected components and their shared pet collection.
         if '"settings.pets.visibility"' in text and '"settings.mini.show"' in text:
@@ -228,6 +262,8 @@ def discover(sources):
     found = {role: value for role, value in found.items() if counts[value] == 1}
     if 'dictation' not in found:
         found.pop('dictation_global', None)
+    if 'pets_layout' not in found:
+        found.pop('pets_on_demand', None)
     return found, evidence
 
 

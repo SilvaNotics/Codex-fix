@@ -91,21 +91,43 @@
         source.includes("onMount") && source.includes(".subscribe(") &&
         /\.hasEvaluations\s*\?\s*[\w$]+\.defaultEnableFeatures\s*:\s*\{\}/.test(source));
       if (selectors.length !== 1) return {...result, reason: "local-selector-unavailable"};
-      const selectorExports = Object.values(require(selectors[0][0])).filter(value =>
+      const [selectorId, selectorSource] = selectors[0];
+      const exports = require(selectorId);
+      let candidates = Object.values(exports).filter(value =>
         value?.cache === "cached" && typeof value.resolve === "function" &&
         typeof value.createSubscriberAtom === "function");
       const deriveFunctions = new Set();
-      for (const match of selectors[0][1].matchAll(/\b[\w$]+\(["']([^"']+)["']\)/g)) {
-        if (require.m[match[1]]) {
-          const derive = require(match[1]).un;
-          if (typeof derive === "function") deriveFunctions.add(derive);
+      if (candidates.length === 0) {
+        // New atoms have resolve but no createSubscriberAtom. Bind the exported
+        // derived feature atom by its read body; the subscription atom is also cached.
+        const derived = [...selectorSource.matchAll(/\b([\w$]+)\s*=\s*\(0,([\w$]+)\.([\w$]+)\)\([\w$]+\.[\w$]+,\(\{get:([\w$]+)\}\)=>\{let ([\w$]+)=\4\([\w$]+\);if\(\5\?\.hasEvaluations!==void 0\)return \5\.hasEvaluations\?\5\.defaultEnableFeatures:\{\}\}/g)];
+        if (derived.length !== 1) return {...result, reason: "local-selector-unavailable"};
+        const [, atomName, atomsAlias, method] = derived[0];
+        const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        // Webpack export tables changed from getter exports to direct bindings.
+        const names = [...selectorSource.matchAll(new RegExp(
+          `(?:\\{|,)\\s*([\\w$]+):(?:\\(\\)=>)?${escape(atomName)}(?=[,}])`, "g"))];
+        const imports = [...selectorSource.matchAll(new RegExp(
+          `(?:\\bvar |,)\\s*${escape(atomsAlias)}=\\w+\\("([^"]+)"\\)`, "g"))];
+        if (names.length !== 1 || imports.length !== 1) return {...result, reason: "local-selector-unavailable"};
+        const atom = exports[names[0][1]], derive = require(imports[0][1])[method];
+        if (atom?.cache === "cached" && atom.scope && typeof atom.resolve === "function" && typeof derive === "function") {
+          candidates = [atom];
+          deriveFunctions.add(derive);
+        }
+      } else {
+        for (const match of selectorSource.matchAll(/\b[\w$]+\(["']([^"']+)["']\)/g)) {
+          if (require.m[match[1]]) {
+            const derive = require(match[1]).un;
+            if (typeof derive === "function") deriveFunctions.add(derive);
+          }
         }
       }
-      if (selectorExports.length !== 1 || deriveFunctions.size !== 1) {
+      if (candidates.length !== 1 || deriveFunctions.size !== 1) {
         return {...result, reason: "local-selector-unavailable"};
       }
       if (existing?.restore) existing.restore();
-      const selector = selectorExports[0];
+      const selector = candidates[0];
       const resolve = selector.resolve, createSubscriberAtom = selector.createSubscriberAtom;
       const originalSelector = {...selector};
       let facade;
@@ -128,14 +150,14 @@
       const restore = () => {
         if (holder.statsigEvaluations === facade) holder.statsigEvaluations = service;
         if (selector.resolve === localSelector.resolve) selector.resolve = resolve;
-        if (selector.createSubscriberAtom === localSelector.createSubscriberAtom) {
+        if (createSubscriberAtom && selector.createSubscriberAtom === localSelector.createSubscriberAtom) {
           selector.createSubscriberAtom = createSubscriberAtom;
         }
       };
       try {
         holder.statsigEvaluations = facade;
         selector.resolve = localSelector.resolve;
-        selector.createSubscriberAtom = localSelector.createSubscriberAtom;
+        if (createSubscriberAtom) selector.createSubscriberAtom = localSelector.createSubscriberAtom;
         window.__zhGuardianLocalOverride = {service: facade, original: service, isActive, restore};
         if (!published(await bounded(() => readAssignments()))) {
           restore();
